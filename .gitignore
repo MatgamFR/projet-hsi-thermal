@@ -1,0 +1,6 @@
+*.o
+*.elf
+*.bin
+*.map
+qemu_uart2.log
+__pycache__/

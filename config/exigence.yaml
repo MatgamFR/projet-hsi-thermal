@@ -1,0 +1,484 @@
+metadata:
+  project: "BMS Thermal Management - Bare-Metal ARM Cortex-M3 (mps2-an385)"
+  version: "1.0"
+  tag_pattern: '\[REQ-[A-Z]+-\d{3}\]'
+  roles:
+    E1: "Protocole série legacy serial ARQ (UART0)"
+    E2: "Modbus RTU multi-esclaves (UART1), Agglomération UDP (0x10) & envoie log (0x42)"
+    E3: "Algorithme multi-FSM, filtrage, PI virgule fixe, harmonisation & statistiques"
+    E4: "Intégration système, MMIO, ordonnancement, gestion des logs"
+    Tous: "Exigence transverse à l'ensemble de l'équipe"
+  verification_methods:
+    - Build     # Compilation / édition de liens (Makefile, link.ld)
+    - Statique  # Analyse statique / scripts Python (check_rtm.py, sha256sum)
+    - BB        # Validation système Docker Boîte Noire (QEMU + Grafana)
+    - Rapport   # Revue documentaire et réponses aux questions
+
+requirements:
+  - id: "REQ-MEM-001"
+    domain: "MEM"
+    title: "Respect de la Sandbox RAM 4 Ko et des protections matérielles"
+    description: >
+      L'ensemble de la RAM (.data, .bss, sentinelle _canary_addr et Stack)
+      doit tenir dans la Sandbox de 4096 octets (0x20003000-0x20003FFF) sans
+      déclencher de [MPU HARDWARE FAULT] ni de [WATCHDOG FAULT].
+    priority: "CRITIQUE"
+    owners: ["E4"]
+    verification: ["Build", "BB"]
+    require_src_tag: true
+
+  - id: "REQ-MEM-002"
+    domain: "MEM"
+    title: "Interdiction de l'allocation dynamique"
+    description: >
+      Aucune allocation dynamique (malloc, calloc, realloc, free) ne doit être
+      utilisée dans le firmware.
+    priority: "CRITIQUE"
+    owners: ["Tous"]
+    verification: ["Statique", "Build"]
+    require_src_tag: false
+
+  - id: "REQ-MEM-003"
+    domain: "MEM"
+    title: "Arithmétique entière exclusive (virgule fixe)"
+    description: >
+      Aucun type en virgule flottante (float, double) ne doit être utilisé dans src/.
+      Toutes les grandeurs doivent être manipulées en arithmétique entière :
+      température en 0.1 °C ([0..1200]), PWM en 0.1 % ([0..1000]), gains en 0.01.
+    priority: "CRITIQUE"
+    owners: ["Tous"]
+    verification: ["Statique"]
+    require_src_tag: true
+
+  - id: "REQ-MEM-004"
+    domain: "MEM"
+    title: "Encapsulation stricte de la mémoire partagée"
+    description: >
+      Aucune variable globale partagée ne doit être exposée via extern. Tous les
+      échanges inter-modules doivent transiter par shared_mem.h/.c, stockant une
+      structure static shared_memory_t s_shm privée.
+    priority: "CRITIQUE"
+    owners: ["Tous"]
+    verification: ["Statique"]
+    require_src_tag: true
+
+  - id: "REQ-MEM-005"
+    domain: "MEM"
+    title: "Génération automatique de shared_mem via Python et Jinja2"
+    description: >
+      Les fichiers include/shared_mem.h et src/shared_mem.c doivent être générés
+      automatiquement par scripts/gen_shared_mem.py (moteur Jinja2) à partir de
+      config/shared_vars.json (couvrant les 4 zones z0..z3 et les paramètres de
+      régulation) et régénérés par make dès modification du JSON.
+    priority: "MAJEUR"
+    owners: ["Tous"]
+    verification: ["Build", "Statique"]
+    require_src_tag: true
+
+  - id: "REQ-MEM-006"
+    domain: "MEM"
+    title: "Contrôle de bornes sur les setters de mémoire partagée"
+    description: >
+      Chaque setter shm_set_<var>(val) doit vérifier que val appartient à [min, max].
+      En cas de dépassement, l'ancienne valeur doit être conservée,
+      bounds_error_count incrémenté, un log LOG_LVL_ERROR émis et la fonction doit
+      retourner false.
+    priority: "CRITIQUE"
+    owners: ["E4"]
+    verification: ["Statique"]
+    require_src_tag: true
+
+  - id: "REQ-MEM-007"
+    domain: "MEM"
+    title: "Intégrité des fichiers BSP verrouillés"
+    description: >
+      Les fichiers fournis lib/libbsp.a, lib/link.ld, include/bsp_*.h et
+      include/udp.h ne doivent subir aucune modification (empreintes conformes
+      à CHECKSUMS.sha256).
+    priority: "CRITIQUE"
+    owners: ["Tous"]
+    verification: ["Statique"]
+    require_src_tag: false
+
+  - id: "REQ-SYS-001"
+    domain: "SYS"
+    title: "Séquence d'initialisation dans main()"
+    description: >
+      La fonction main() doit appeler bsp_init() en toute première instruction, puis
+      initialiser la mémoire partagée (shm_init()), le logger (logger_init()), les
+      modules protocolaires/algo et la pile réseau (net_init() avec IP 10.0.2.15).
+    priority: "CRITIQUE"
+    owners: ["E4"]
+    verification: ["BB", "Statique"]
+    require_src_tag: true
+
+  - id: "REQ-SYS-002"
+    domain: "SYS"
+    title: "Accès MMIO volatile aux capteurs, ventilateurs et LEDs"
+    description: >
+      Les registres MMIO situés à 0x20002000UL (HW_MMIO) doivent être accédés
+      exclusivement via pointeurs volatile : lecture de SENSOR_TEMP[0..3], écriture
+      de FAN_PWM[0..3].
+    priority: "CRITIQUE"
+    owners: ["E4"]
+    verification: ["BB", "Statique"]
+    require_src_tag: true
+
+  - id: "REQ-SYS-003"
+    domain: "SYS"
+    title: "Indépendance matérielle du module algorithmique"
+    description: >
+      Le module src/algorithm.c doit rester totalement indépendant du matériel :
+      interdiction d'inclure bsp_uart.h, udp.h, hardware_map.h ou d'accéder
+      directement aux adresses MMIO.
+    priority: "MAJEUR"
+    owners: ["E3"]
+    verification: ["Statique"]
+    require_src_tag: true
+
+  - id: "REQ-TIME-001"
+    domain: "TIME"
+    title: "Exécution 100 % non bloquante"
+    description: >
+      Le firmware doit s'exécuter en mode 100 % bare-metal non bloquant : aucune
+      boucle d'attente active sur événement matériel/réseau (while(...)) ni fonction
+      de temporisation bloquante (delay_ms) n'est autorisée dans src/.
+    priority: "CRITIQUE"
+    owners: ["Tous"]
+    verification: ["Statique", "BB"]
+    require_src_tag: true
+
+  - id: "REQ-TIME-002"
+    domain: "TIME"
+    title: "Calcul d'échéances résistant au débordement uint32_t"
+    description: >
+      Toutes les échéances périodiques et timeouts doivent utiliser bsp_get_tick_ms()
+      sous la forme (now - last_tick) >= PERIOD_MS afin de résister au débordement
+      (wrap-around) de uint32_t.
+    priority: "MAJEUR"
+    owners: ["E1", "E4"]
+    verification: ["Statique", "Rapport"]
+    require_src_tag: true
+
+  - id: "REQ-TIME-003"
+    domain: "TIME"
+    title: "Scrutation continue des interfaces entrantes"
+    description: >
+      Les fonctions legacy_serial_poll() , nets_poll() et modbus_serial_poll()
+      doivent être appelées à chaque itération de la boucle while(1) de main().
+    priority: "CRITIQUE"
+    owners: ["E4"]
+    verification: ["BB", "Statique"]
+    require_src_tag: true
+
+  - id: "REQ-TIME-004"
+    domain: "TIME"
+    title: "Cadencement de l'ordonnanceur coopératif"
+    description: >
+      L'ordonnanceur coopératif de main.c doit cadencer les tâches aux périodes
+      suivantes : boucle contrôle 4 zones à 20 ms (50 Hz), tourniquet Modbus série
+      à 25 ms, vidage des logs UDP à 100 ms, bilan d'agglomération UDP à 1000 ms.
+    priority: "CRITIQUE"
+    owners: ["E4"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-ALGO-001"
+    domain: "ALGO"
+    title: "Instanciation d'une FSM squelette pour les 4 zones"
+    description: >
+      Les 4 zones (NUM_ZONES = 4) doivent être gérées par instanciation d'un
+      squelette unique zone_fsm_t passé par pointeur à zone_fsm_step(zone_fsm_t *self, ...).
+      Aucune variable locale static stockant un état propre à une zone n'est
+      autorisée dans cette fonction.
+    priority: "CRITIQUE"
+    owners: ["E3"]
+    verification: ["Statique"]
+    require_src_tag: true
+
+  - id: "REQ-ALGO-002"
+    domain: "ALGO"
+    title: "Phase d'initialisation de la FSM sur 8 échantillons"
+    description: >
+      Chaque FSM démarre dans l'état ZONE_STATE_INIT (0) et bascule vers
+      ZONE_STATE_NOMINAL (1) dès que 8 échantillons initiaux (FILTER_WINDOW_SIZE = 8)
+      ont été collectés dans filter_buf.
+    priority: "MAJEUR"
+    owners: ["E3"]
+    verification: []
+    require_src_tag: true
+
+  - id: "REQ-ALGO-003"
+    domain: "ALGO"
+    title: "Rejet des pics aberrants (Spike Rejection)"
+    description: >
+      Hors phase INIT, si la mesure brute s'écarte de plus de 150 (15.0 °C) par
+      rapport à la dernière valeur valide (|raw - last_valid| > 150), le pic doit
+      être rejeté (remplacé par last_valid) et journalisé via LOG_LVL_WARNING.
+    priority: "CRITIQUE"
+    owners: ["E3"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-ALGO-004"
+    domain: "ALGO"
+    title: "Filtrage par moyenne glissante optimisée par décalage"
+    description: >
+      La température filtrée de chaque zone doit être la moyenne glissante entière
+      des 8 derniers échantillons valides, calculée par décalage binaire (sum >> 3).
+    priority: "CRITIQUE"
+    owners: ["E3"]
+    verification: []
+    require_src_tag: true
+
+  - id: "REQ-ALGO-005"
+    domain: "ALGO"
+    title: "Régulateur PI en virgule fixe avec anti-windup"
+    description: >
+      En mode nominal, la commande PWM doit être calculée par un régulateur PI entier
+      avec anti-windup : e = T_filtree - T_consigne (terme P nul si e <= 0),
+      Acc_I = clamp(Acc_I + e, 0, 5000),
+      PWM_PI = clamp(100 + (250 * e + 5 * Acc_I) / 100, 100, 1000).
+      Valeurs par défaut : T_consigne = 350
+    priority: "CRITIQUE"
+    owners: ["E3"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-ALGO-006"
+    domain: "ALGO"
+    title: "Harmonisation thermique inter-zones"
+    description: >
+      Après mise à jour des 4 zones, calculer T_min_inst et T_max_inst. Pour toute
+      zone en NOMINAL ou HARMONIZE telle que delta_i = T_i - T_min_inst >= 50 (5.0 °C),
+      basculer en ZONE_STATE_HARMONIZE (2) et appliquer
+      PWM_i = clamp(PWM_PI_i + (300 * delta_i) / 100, 100, 1000).
+    priority: "CRITIQUE"
+    owners: ["E3"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-ALGO-007"
+    domain: "ALGO"
+    title: "Calcul et extraction des statistiques d'agglomération UDP"
+    description: >
+      À chaque cycle de 20 ms, mettre à jour des accumulateurs uint32_t sur la
+      fenêtre en cours (sum_temp[4], sum_pwm, min_temp, max_temp, max_delta,
+      sample_count). Lors de l'appel à algo_extract_and_reset_udp_aggregation(),
+      calculer les moyennes entières, compacter les 4 états FSM sur 16 bits
+      (4 bits par zone : [FSM3|FSM2|FSM1|FSM0]) et réinitialiser les accumulateurs.
+    priority: "CRITIQUE"
+    owners: ["E3"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-SAFE-001"
+    domain: "SAFE"
+    title: "Passage en état dégradé sur surchauffe modérée"
+    description: >
+      Si 600 <= T_filtree < 850 (60.0 °C à 85.0 °C), la zone doit passer en
+      ZONE_STATE_DEGRADED (3), forcer son ventilateur à 1000 (100.0 %) et déclencher
+      une notification d'événement sur UART0.
+    priority: "CRITIQUE"
+    owners: ["E3", "E4"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-SAFE-002"
+    domain: "SAFE"
+    title: "Verrouillage en arrêt d'urgence après 3 cycles critiques"
+    description: >
+      Si T_filtree >= 850 (85.0 °C) pendant 3 cycles consécutifs (60 ms), la zone
+      doit se verrouiller en ZONE_STATE_EMERGENCY (4), forcer son ventilateur à 1000
+      , pousser un log LOG_LVL_CRITICAL et déclencher l'envoi d'une alarme sur UART0.
+    priority: "CRITIQUE"
+    owners: ["E3", "E4"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-SAFE-003"
+    domain: "SAFE"
+    title: "Réarmement sécurisé après arrêt d'urgence"
+    description: >
+      Une zone verrouillée en ZONE_STATE_EMERGENCY ne doit quitter cet état que lors
+      de l'appel à algo_reset_emergency() (déclenché par réception d'une commande
+      valide CMD_RESET_ALARM sur UART0) et uniquement si T_filtree < 600 (60.0 °C).
+    priority: "CRITIQUE"
+    owners: ["E1", "E3", "E4"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-LEG-001"
+    domain: "LEG"
+    title: "Mécanisme Stop-and-Wait non bloquant"
+    description: >
+      Le pilote legacy_serial doit implémenter un mécanisme Stop-and-Wait ARQ non
+      bloquant sur UART_PORT_LEGOM (UART0) exposant les états IDLE, BUSY_WAITING,
+      DELIVERED et ERROR_TIMEOUT. Un appel à legacy_serial_send_async() alors qu'une
+      trame est en attente d'ACK doit retourner false.
+    priority: "CRITIQUE"
+    owners: ["E1"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-LEG-002"
+    domain: "LEG"
+    title: "Format binaire des trames Data/ACK et contrôle d'intégrité"
+    description: >
+      Le format binaire doit respecter la trame de données
+      [SOF=0xAA][SeqID][CmdID][Len][Payload...][XOR] et la trame d'acquittement
+      [ACK_SOF=0xFA][SeqID][Status][XOR]. Toute trame au checksum invalide doit être
+      rejetée et journalisée (LOG_LVL_WARNING).
+    priority: "CRITIQUE"
+    owners: ["E1"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-LEG-003"
+    domain: "LEG"
+    title: "Machine à états de réception octet par octet"
+    description: >
+      La réception sur UART0 doit être gérée par une machine à états octet par octet
+      (WAIT_SOF, READ_HEADER, READ_PAYLOAD, VERIFY_CHECKSUM) consommant
+      bsp_uart_read_byte() pour tolérer toute fragmentation temporelle des trames.
+    priority: "CRITIQUE"
+    owners: ["E1"]
+    verification: ["BB", "Rapport"]
+    require_src_tag: true
+
+  - id: "REQ-LEG-004"
+    domain: "LEG"
+    title: "Gestion du timeout d'ACK et retransmissions automatiques"
+    description: >
+      Si aucun ACK valide portant le SeqID attendu n'est reçu avant LEGOM_TIMEOUT_MS
+      (80 ms par défaut), le pilote doit retransmettre automatiquement la trame
+      jusqu'à LEGOM_MAX_RETRIES (3 tentatives), journaliser chaque retry
+      (LOG_LVL_WARNING), puis passer en ERROR_TIMEOUT avec un log LOG_LVL_ERROR en
+      cas d'échec final.
+    priority: "CRITIQUE"
+    owners: ["E1"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-LEG-005"
+    domain: "LEG"
+    title: "Acquittement des commandes entrantes et déduplication"
+    description: >
+      À la réception d'une commande valide (notamment CMD_RESET_ALARM = 0x55), le
+      pilote doit renvoyer immédiatement l'ACK correspondant (Status = 0x00). Si une
+      trame arrive avec le même SeqID que la dernière trame traitée (doublon suite à
+      perte d'ACK), le pilote doit renvoyer l'ACK sans ré-exécuter le callback applicatif.
+    priority: "MAJEUR"
+    owners: ["E1"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-MODB-001"
+    domain: "MODB"
+    title: "Encodage Modbus Big-Endian et vérification CRC-16 Little-Endian"
+    description: >
+      Toutes les trames Modbus (série et UDP) doivent utiliser l'encodage Big-Endian
+      pour les adresses/données 16 bits et un CRC-16/MODBUS (polynôme 0xA001,
+      init 0xFFFF) transmis en Little-Endian.
+    priority: "CRITIQUE"
+    owners: ["E2"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-MODB-002"
+    domain: "MODB"
+    title: "Tourniquet Modbus RTU sur les 4 esclaves série (UART1)"
+    description: >
+      Sur UART_PORT_MODBUS (UART1), le module doit interroger les esclaves 0x01 à
+      0x04 (Afficheur zone 0 à 3) en tourniquet (Round-Robin) toutes les 25 ms (cycle complet
+      en 100 ms), en émettant des trames 0x06 (Write Single Register, 8 octets) pour
+      les registres 0x0002 (temp_filtered) et 0x0003 ().
+    priority: "CRITIQUE"
+    owners: ["E2", "E4"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-MODB-003"
+    domain: "MODB"
+    title: "Émission de la trame d'agglomération UDP (Code 0x10)"
+    description: >
+      Sur UDP (10.0.2.15:5000 -> 10.0.2.2:8080), une trame unique d'agglomération de
+      29 octets doit être émise toutes les 1000 ms : ID=0xFF, Func=0x10, registre
+      départ 0x0100, 10 registres (0x000A), 20 octets (0x14), payload Big-Endian des
+      10 champs de udp_aggregated_report_t (0x0100..0x0109), suivi du CRC-16 Little-Endian.
+    priority: "CRITIQUE"
+    owners: ["E2", "E4"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-LOG-001"
+    domain: "LOG"
+    title: "File circulaire de journalisation de capacité 16 entrées"
+    description: >
+      Le module logger doit stocker les événements dans une file circulaire
+      (Ring Buffer) de capacité exacte 16 entrées (LOG_QUEUE_CAPACITY = 16). En cas
+      de file pleine, la nouvelle entrée écrase la plus ancienne et incrémente
+      dropped_logs.
+    priority: "MAJEUR"
+    owners: ["E4"]
+    verification: []
+    require_src_tag: true
+
+  - id: "REQ-LOG-002"
+    domain: "LOG"
+    title: "Structure compactée d'une entrée de log sur 9 octets"
+    description: >
+      Chaque entrée log_entry_t doit être compactée sur exactement 9 octets
+      (#pragma pack(push, 1)) : timestamp_ms (uint32_t LE), level (uint8_t, 0..3),
+      source (uint8_t, 0..3), event_code (uint8_t), event_value (uint16_t LE).
+    priority: "CRITIQUE"
+    owners: ["E4"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-LOG-003"
+    domain: "LOG"
+    title: "Transfert périodique des logs sur UDP (Code 0x42)"
+    description: >
+      Toutes les 100 ms, logger_flush_to_udp() doit dépiler jusqu'à 4 entrées en
+      attente (si la file est non vide) et expédier sur 10.0.2.2:8080 la trame
+      [0xFF][0x42][Count][Entries...][CRC-16].
+    priority: "CRITIQUE"
+    owners: ["E4"]
+    verification: ["BB"]
+    require_src_tag: true
+
+  - id: "REQ-QUAL-001"
+    domain: "QUAL"
+    title: "Compilation sans avertissement"
+    description: >
+      Le firmware ARM (make) doit compiler avec 0 warning sous les drapeaux -Wall -Wextra.
+    priority: "CRITIQUE"
+    owners: ["Tous"]
+    verification: ["Build"]
+    require_src_tag: false
+
+  - id: "REQ-QUAL-002"
+    domain: "QUAL"
+    title: "Traçabilité complète vérifiée par scripts/check_rtm.py"
+    description: >
+      Chaque exigence critique exigeant un tag doit apparaître au moins une fois sous
+      forme de marqueur [REQ-...] dans src/ et dans tests_local/ (sauf mention
+      de retour 0.
+    priority: "MAJEUR"
+    owners: ["Tous"]
+    verification: ["Statique"]
+    require_src_tag: false
+
+  - id: "REQ-QUAL-003"
+    domain: "QUAL"
+    title: "Rapport technique synthétique et preuves de validation"
+    description: >
+      Le dépôt Git doit contenir un rapport synthétique (<= 5 pages) répondant aux
+      questions 0.1 à 4.3, incluant le diagramme FSM du protocole serie legacy, le
+      bilan RAM exact par module (arm-none-eabi-nm / size) et la capture du rapport
+      final de la Boîte Noire.
+    priority: "MAJEUR"
+    owners: ["Tous"]
+    verification: ["Rapport"]
+    require_src_tag: false

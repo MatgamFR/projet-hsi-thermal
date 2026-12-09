@@ -1,0 +1,29 @@
+{
+  "variables": [
+    { "name": "z0_raw_temp",      "type": "uint16_t", "min": 0,   "max": 1200,       "init": 0 },
+    { "name": "z1_raw_temp",      "type": "uint16_t", "min": 0,   "max": 1200,       "init": 0 },
+    { "name": "z2_raw_temp",      "type": "uint16_t", "min": 0,   "max": 1200,       "init": 0 },
+    { "name": "z3_raw_temp",      "type": "uint16_t", "min": 0,   "max": 1200,       "init": 0 },
+
+    { "name": "z0_filtered_temp", "type": "uint16_t", "min": 0,   "max": 1200,       "init": 0 },
+    { "name": "z1_filtered_temp", "type": "uint16_t", "min": 0,   "max": 1200,       "init": 0 },
+    { "name": "z2_filtered_temp", "type": "uint16_t", "min": 0,   "max": 1200,       "init": 0 },
+    { "name": "z3_filtered_temp", "type": "uint16_t", "min": 0,   "max": 1200,       "init": 0 },
+
+    { "name": "z0_pwm_cmd",       "type": "uint16_t", "min": 0,   "max": 1000,       "init": 100 },
+    { "name": "z1_pwm_cmd",       "type": "uint16_t", "min": 0,   "max": 1000,       "init": 100 },
+    { "name": "z2_pwm_cmd",       "type": "uint16_t", "min": 0,   "max": 1000,       "init": 100 },
+    { "name": "z3_pwm_cmd",       "type": "uint16_t", "min": 0,   "max": 1000,       "init": 100 },
+
+    { "name": "z0_fsm_state",     "type": "uint8_t",  "min": 0,   "max": 4,          "init": 0 },
+    { "name": "z1_fsm_state",     "type": "uint8_t",  "min": 0,   "max": 4,          "init": 0 },
+    { "name": "z2_fsm_state",     "type": "uint8_t",  "min": 0,   "max": 4,          "init": 0 },
+    { "name": "z3_fsm_state",     "type": "uint8_t",  "min": 0,   "max": 4,          "init": 0 },
+
+    { "name": "temp_setpoint",       "type": "uint16_t", "min": 150, "max": 550,        "init": 350 },
+    { "name": "emergency_reset_req", "type": "uint8_t",  "min": 0,   "max": 1,          "init": 0 },
+    { "name": "alarm_zone_mask",     "type": "uint8_t",  "min": 0,   "max": 15,         "init": 0 },
+    { "name": "bounds_error_count",  "type": "uint32_t", "min": 0,   "max": 4294967295, "init": 0 },
+    { "name": "dropped_logs",        "type": "uint32_t", "min": 0,   "max": 4294967295, "init": 0 }
+  ]
+}
