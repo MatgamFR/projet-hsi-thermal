@@ -2,6 +2,7 @@
 import json
 import re
 import sys
+import yaml
 from pathlib import Path
 
 REQ_PATTERN = re.compile(r"\bREQ-[A-Z]+-\d{3}\b")
@@ -23,7 +24,7 @@ def collect_tags(folder: Path, exts: tuple[str, ...]) -> dict[str, list[str]]:
 
 
 def main() -> int:
-    spec = yaml.safe_load(Path("../config/exigences.yaml").read_text(encoding="utf-8"))
+    spec = yaml.safe_load(Path("config/exigence.yaml").read_text(encoding="utf-8"))
     expected = {item["id"]: item for item in spec["requirements"]}
 
     src_tags = collect_tags(Path("src"), (".c", ".h"))
